@@ -13,6 +13,27 @@ from mppi.scene import PILLARS
 from mppi.sim import T_MAX
 
 REPO = "https://github.com/talha-0/mppi-drone"
+SITE = "https://talha-0.github.io/mppi-drone/"
+
+
+def link_preview(src="media/thumbnail.png", dst="docs/preview.png"):
+    """1200x630 picture for link previews: the scene from the thumbnail on the
+    right, the title on the left."""
+    from PIL import Image, ImageDraw
+    from render_video import font, SS, PAPER, INK, CLEAR, HIT
+    w, h = 1200 * SS, 630 * SS
+    img = Image.new("RGB", (w, h), PAPER)
+    scene = Image.open(src).convert("RGB").crop((0, 262, 1080, 1462))   # the course, without header and card
+    sw = int(h * scene.width / scene.height)
+    img.paste(scene.resize((sw, h), Image.LANCZOS), (w - sw, 0))
+    d = ImageDraw.Draw(img)
+    x = 64 * SS
+    for i, line in enumerate(("A drone", "that plans", "by sampling")):
+        d.text((x, (120 + i * 84) * SS), line, font=font("heavy", 76), fill=INK)
+    d.text((x, 400 * SS), "MPPI controller in Python", font=font("demi", 34), fill=INK)
+    d.text((x, 452 * SS), "orange rollouts hit a pillar", font=font("regular", 30), fill=HIT)
+    d.text((x, 494 * SS), "teal rollouts stay clear", font=font("regular", 30), fill=CLEAR)
+    img.resize((1200, 630), Image.LANCZOS).save(dst)
 
 ROWS = [("Still pillars", "static_K1000"), ("Still pillars", "static_K20"),
         ("Moving pillars", "moving_K1000"), ("Moving pillars", "moving_K20"),
@@ -77,6 +98,7 @@ def main():
     dev = m["device"]
     fill = {
         "REPO": REPO,
+        "SITE": SITE,
         "HZ": "%d" % round(1 / p["dt"]),
         "LOOK": "%.1f" % (p["horizon"] * p["dt"]),
         "W_HIT": "{:,}".format(int(p["w_hit"])),
@@ -104,6 +126,8 @@ def main():
     for f in ("mppi_drone.mp4", "thumbnail.png"):
         if os.path.exists(os.path.join("media", f)):
             shutil.copy(os.path.join("media", f), os.path.join("docs", f))
+    if os.path.exists("media/thumbnail.png"):
+        link_preview()
     print("wrote docs/index.html")
 
 
