@@ -42,6 +42,25 @@ ROWS = [("Still pillars", "static_K1000"), ("Still pillars", "static_K20"),
         ("Still pillars, gate held open", "static_K20_open")]
 
 
+def favicon():
+    """The tab icon: a small top-down drone. SVG for browsers that take it,
+    PNG copies drawn to match for the rest."""
+    from PIL import Image, ImageDraw
+    shutil.copy("site/favicon.svg", "docs/favicon.svg")
+    paper, ink, teal = (244, 239, 230), (24, 34, 42), (10, 140, 132)
+    n = 720                                   # draw large, then shrink
+    k = n / 64.0
+    img = Image.new("RGB", (n, n), paper)
+    d = ImageDraw.Draw(img)
+    for x, y in ((15, 15), (49, 15), (15, 49), (49, 49)):
+        d.line([32 * k, 32 * k, x * k, y * k], fill=ink, width=int(5 * k))
+    for x, y in ((15, 15), (49, 15), (15, 49), (49, 49)):
+        d.ellipse([(x - 8) * k, (y - 8) * k, (x + 8) * k, (y + 8) * k], fill=paper, outline=ink, width=int(4 * k))
+    d.ellipse([24 * k, 24 * k, 40 * k, 40 * k], fill=teal)
+    img.resize((64, 64), Image.LANCZOS).save("docs/favicon.png")
+    img.resize((180, 180), Image.LANCZOS).save("docs/favicon-180.png")
+
+
 def main():
     s = json.load(open("results/summary.json"))
     c, m = s["conditions"], s["meta"]
@@ -128,6 +147,7 @@ def main():
             shutil.copy(os.path.join("media", f), os.path.join("docs", f))
     if os.path.exists("media/thumbnail.png"):
         link_preview()
+    favicon()
     print("wrote docs/index.html")
 
 
