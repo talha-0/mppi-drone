@@ -1,0 +1,13 @@
+.venv/
+__pycache__/
+*.pyc
+.DS_Store
+# credentials never belong in this repo
+client_secret*.json
+*.pem
+.env
+# large or scratch files that the scripts regenerate
+results/capture/
+media/frames/
+# post and narration drafts stay local until they are final
+drafts/

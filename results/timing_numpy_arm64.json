@@ -1,0 +1,17 @@
+{
+  "device": {
+    "backend": "numpy",
+    "python": "3.9.6",
+    "machine": "arm64",
+    "numpy": "2.0.2",
+    "cpu": "Apple M4 Pro",
+    "cores": 12
+  },
+  "unit": "ms per control step, median",
+  "ms_per_step": {
+    "20": 0.9743539999999967,
+    "1000": 5.166979000000002,
+    "10000": 42.480187499999985,
+    "100000": 471.88675000000126
+  }
+}

@@ -1,0 +1,276 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MPPI drone: planning by sampling</title>
+<meta name="description" content="A small MPPI (Model Predictive Path Integral) controller flying a simulated drone through pillars to a closing gate, with measured results and code.">
+<style>
+  :root { --paper:#f4efe6; --floor:#fbf8f2; --ink:#18222a; --soft:#3c464c; --muted:#787c7a;
+          --hit:#e2542c; --clear:#0a8c84; --gate:#d69e14; --line:rgba(24,34,42,.16); }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--paper); color:var(--ink);
+         font: 18px/1.55 "Avenir Next", Avenir, "Segoe UI", Helvetica, Arial, sans-serif; }
+  main { max-width: 760px; margin: 0 auto; padding: 56px 22px 80px; }
+  h1 { font-size: clamp(34px, 7vw, 54px); line-height:1.05; margin:0 0 14px; font-weight:800; letter-spacing:-.01em; }
+  h2 { font-size: 26px; margin: 56px 0 10px; font-weight:800; }
+  p { margin: 0 0 16px; color: var(--soft); }
+  .lede { font-size: 21px; color: var(--ink); }
+  a { color: var(--clear); }
+  code, pre { font-family: Menlo, Consolas, "DejaVu Sans Mono", monospace; }
+  pre { background:#fff; border:1px solid var(--line); border-radius:14px; padding:18px 20px; overflow-x:auto;
+        font-size:15px; line-height:1.7; color:var(--ink); }
+  .links { display:flex; gap:12px; flex-wrap:wrap; margin: 22px 0 8px; }
+  .btn { display:inline-block; padding:10px 18px; border-radius:999px; background:var(--ink); color:var(--paper);
+         text-decoration:none; font-weight:600; font-size:16px; }
+  .btn.alt { background:transparent; color:var(--ink); border:2px solid var(--ink); }
+  .media { display:grid; grid-template-columns: 1fr; gap: 26px; margin-top: 26px; }
+  video, canvas { width:100%; max-width:400px; display:block; margin:0 auto; border-radius:18px;
+                  border:1px solid var(--line); background:var(--floor); }
+  .demo { background:#fff; border:1px solid var(--line); border-radius:22px; padding:20px; }
+  .controls { display:flex; flex-wrap:wrap; gap:8px 10px; justify-content:center; align-items:center; margin:14px 0 6px; font-size:15px; }
+  .controls button { font:inherit; font-weight:600; padding:7px 14px; border-radius:999px; border:2px solid var(--ink);
+                     background:#fff; color:var(--ink); cursor:pointer; }
+  .controls button.on { background:var(--ink); color:#fff; }
+  .controls label { display:flex; gap:6px; align-items:center; color:var(--soft); }
+  #stat { text-align:center; font-size:16px; min-height:52px; color:var(--soft); }
+  #stat b.h { color:var(--hit); } #stat b.c { color:var(--clear); } #stat b.g { color:var(--gate); }
+  .note { font-size:15px; color:var(--muted); }
+  .scroll { overflow-x:auto; }
+  table { border-collapse:collapse; width:100%; font-size:16px; margin: 8px 0 10px; }
+  th { text-align:left; font-size:12px; letter-spacing:.06em; text-transform:uppercase; color:var(--muted); padding:8px 10px 8px 0; }
+  td { padding:11px 10px 11px 0; border-top:1px solid var(--line); vertical-align:top; }
+  td.n, th.n { text-align:right; white-space:nowrap; font-variant-numeric: tabular-nums; }
+  td b { font-weight:800; }
+  .ok { color:var(--clear); } .bad { color:var(--hit); }
+  ol.src li { margin-bottom:10px; color:var(--soft); }
+  footer { margin-top:64px; font-size:15px; color:var(--muted); border-top:1px solid var(--line); padding-top:18px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>A drone that plans by sampling</h1>
+  <p class="lede">MPPI (Model Predictive Path Integral control) picks a path by trying many random
+  variations of its current plan in a model, scoring them, and averaging the good ones.
+  This is a small version of it that I wrote in Python, flying a simulated drone through
+  pillars toward a gate that is sliding shut.</p>
+  <div class="links">
+    <a class="btn" href="https://github.com/talha-0/mppi-drone">Code on GitHub</a>
+    <a class="btn alt" href="#results">Measured results</a>
+    <a class="btn alt" href="#live">Run it live</a>
+  </div>
+
+  <div class="media">
+    <video controls playsinline preload="metadata" poster="thumbnail.png" src="mppi_drone.mp4"></video>
+  </div>
+  <p class="note" style="text-align:center;margin-top:10px">Rendered from the logged runs. No sound.</p>
+
+  <h2>The idea in three lines</h2>
+  <pre>cost_k = fly(plan + noise_k)
+w_k    = exp(−cost_k / λ) / Σ exp(−cost_j / λ)
+plan   ← plan + Σ w_k · noise_k</pre>
+  <p>20 times a second the controller copies its current plan K times and adds random noise to each
+  copy. It flies every copy 2.0 seconds ahead in a model of the drone and adds up a cost: progress
+  toward the gate is good, flying close to a pillar is bad, hitting anything costs 1,000. Each copy
+  gets a weight of exp(−cost / λ), so a copy that hits something counts for almost nothing. The new plan
+  is the old plan plus the weighted sum of the noise. The drone flies one step of that plan and the
+  whole thing repeats.</p>
+  <p>There is no path planner and no gradient. The cost can be anything you can compute from a
+  rollout, which is why the same loop handles pillars that move: each rollout just looks up where
+  every pillar will be at each future step.</p>
+
+  <h2 id="results">Measured results</h2>
+  <p>50 runs per row, each with a different random seed. Same drone, same cost and same settings
+  in every row; only the number of rollouts K and the course change. These runs were computed on
+  a CPU with numpy.</p>
+  <div class="scroll">
+  <table>
+    <tr><th>Course</th><th>Rollouts</th><th class="n">Through gate</th><th class="n">Crashed</th><th class="n">Shut out</th><th class="n">Time to gate</th></tr>
+    <tr><td>Still pillars</td><td>1,000</td><td class="n"><b>49 / 50</b></td><td class="n"><b>0</b></td><td class="n">1</td><td class="n">8.9 s</td></tr>
+    <tr><td>Still pillars</td><td>20</td><td class="n"><b>0 / 50</b></td><td class="n"><b>0</b></td><td class="n">50</td><td class="n">none</td></tr>
+    <tr><td>Moving pillars</td><td>1,000</td><td class="n ok"><b>50 / 50</b></td><td class="n"><b>0</b></td><td class="n">0</td><td class="n">7.7 s</td></tr>
+    <tr><td>Moving pillars</td><td>20</td><td class="n"><b>9 / 50</b></td><td class="n"><b>0</b></td><td class="n">41</td><td class="n">8.9 s</td></tr>
+    <tr><td>Moving pillars</td><td>1,000, no prediction</td><td class="n"><b>0 / 50</b></td><td class="n bad"><b>50</b></td><td class="n">0</td><td class="n">none</td></tr>
+    <tr><td>Still pillars, gate held open</td><td>1,000</td><td class="n ok"><b>50 / 50</b></td><td class="n"><b>0</b></td><td class="n">0</td><td class="n">9.1 s</td></tr>
+    <tr><td>Still pillars, gate held open</td><td>20</td><td class="n ok"><b>50 / 50</b></td><td class="n"><b>0</b></td><td class="n">0</td><td class="n">11.0 s</td></tr>
+  </table>
+  </div>
+  <p class="note">Time to gate is the mean over the runs that got through. "Shut out" means the drone
+  never crashed but the gate closed before it arrived.</p>
+  <p><b>1,000 rollouts against 20.</b> On the still course, 1,000 rollouts got the drone through the gate in 49 of 50 runs. With 20 rollouts it got through in 0 of 50 and crashed in 0. With the gate held open, so that only flight time is measured, 20 rollouts reached the gate in 50 of 50 runs and took 11.0 s on average against 9.1 s for 1,000. The plan was also less steady: the commanded acceleration changed by 6.1 m/s² per step on average with 20 rollouts and 1.4 m/s² with 1,000.</p>
+  <p><b>Moving pillars.</b> With every rollout predicting the pillar positions, 1,000 rollouts got through in 50 of 50 runs and 20 rollouts in 9 of 50. When the same 1,000 rollouts assumed the pillars would stay where they are right now, the drone crashed in 50 of 50 runs.</p>
+  <p class="note">The gate timing was set from the 1,000-rollout case: the doors close fully at 14 s, the shortest of the round values I tried (12, 14, 16, 18 s) that the 1,000-rollout drone beat on every test seed. It was not chosen by looking at the 20-rollout results, but a different deadline would change how many 20-rollout runs make it, which is why the gate-held-open rows are there.</p>
+
+  <h2>Does a GPU help?</h2>
+  <p>The original MPPI work ran its rollouts on a GPU. I timed one control step of this code on
+  different hardware:</p>
+  <div class="scroll">
+  <table>
+    <tr><th>One control step, median</th><th class="n">K = 20</th><th class="n">K = 1,000</th><th class="n">K = 10,000</th><th class="n">K = 100,000</th></tr>
+    <tr><td>cupy on Tesla T4 GPU (Colab)</td><td class="n">63.4 ms</td><td class="n">68.5 ms</td><td class="n">59.5 ms</td><td class="n">437.7 ms</td></tr>
+    <tr><td>numpy on Apple M4 Pro CPU, 12 cores</td><td class="n">1.0 ms</td><td class="n">5.2 ms</td><td class="n">42.5 ms</td><td class="n">471.9 ms</td></tr>
+    <tr><td>numpy on x86_64 CPU, 2 cores (Colab)</td><td class="n">3.4 ms</td><td class="n">27.5 ms</td><td class="n">218.3 ms</td><td class="n">2450.1 ms</td></tr>
+  </table>
+  </div>
+  <p>The controller has to finish a step inside its 50 ms control period to run in real time. The GPU version pays a fixed overhead on every step, so it only pulls ahead when K is large. For the K = 1,000 used here a laptop CPU is enough.</p>
+
+  <h2 id="live">Run it live</h2>
+  <div class="demo">
+    <canvas id="cv" width="800" height="1280"></canvas>
+    <div class="controls">
+      <span>Rollouts:</span>
+      <button data-k="20">20</button><button data-k="200">200</button><button data-k="1000" class="on">1000</button>
+      <label><input type="checkbox" id="moving"> moving pillars</label>
+      <label><input type="checkbox" id="predict" checked> predict their motion</label>
+    </div>
+    <div id="stat"></div>
+  </div>
+  <p class="note">This is a JavaScript port of the same controller, with the same course and settings,
+  running in your browser. It uses its own random numbers, so individual flights differ from the
+  logged Python runs above. The numbers in the tables come only from the Python logs.</p>
+
+  <h2>Where MPPI is used</h2>
+  <ol class="src">
+    <li>Georgia Tech's AutoRally, a 1:5 scale rally car, was driven aggressively on a dirt track by MPPI
+    running on an onboard GPU: Williams, Drews, Goldfain, Rehg and Theodorou, "Aggressive Driving with
+    Model Predictive Path Integral Control", ICRA 2016,
+    <a href="https://doi.org/10.1109/ICRA.2016.7487277">doi:10.1109/ICRA.2016.7487277</a>.</li>
+    <li>The follow-up used a neural network as the model and reports sampling 1,200 trajectories of
+    2.5 seconds at 40 Hz on the same car: Williams et al., "Information Theoretic MPC for Model-Based
+    Reinforcement Learning", ICRA 2017,
+    <a href="https://doi.org/10.1109/ICRA.2017.7989202">doi:10.1109/ICRA.2017.7989202</a>.</li>
+    <li>The theory and the driving experiments are written up in Williams et al.,
+    "Information-Theoretic Model Predictive Control: Theory and Applications to Autonomous Driving",
+    IEEE Transactions on Robotics, 2018,
+    <a href="https://doi.org/10.1109/TRO.2018.2865891">doi:10.1109/TRO.2018.2865891</a>
+    (<a href="https://arxiv.org/abs/1707.02342">arXiv:1707.02342</a>).</li>
+    <li>The AutoRally platform and its MPPI code are open source: Goldfain et al., "AutoRally: An Open
+    Platform for Aggressive Autonomous Driving", IEEE Control Systems Magazine, 2019
+    (<a href="https://arxiv.org/abs/1806.00678">arXiv:1806.00678</a>), code at
+    <a href="https://github.com/AutoRally/autorally">github.com/AutoRally/autorally</a>.</li>
+    <li>ROS 2 Nav2, a widely used open-source navigation stack for mobile robots, ships an
+    <a href="https://github.com/ros-navigation/navigation2/tree/main/nav2_mppi_controller">MPPI controller</a>.</li>
+    <li>On real drones: Minařík, Pěnička, Vonásek and Saska, "Model Predictive Path Integral Control for
+    Agile Unmanned Aerial Vehicles", IROS 2024
+    (<a href="https://arxiv.org/abs/2407.09812">arXiv:2407.09812</a>), report real flights with MPPI
+    running on an onboard GPU.</li>
+  </ol>
+
+  <h2>Limits</h2>
+  <p>This is a simulation and a simple one. The drone is a point mass with drag and an acceleration
+  limit, seen from above, not a real quadrotor model. The simulated drone follows exactly the model
+  the controller plans with, there is no wind and no sensor noise, and the controller is told exactly
+  how the pillars move. A real system has none of those luxuries. The course is one hand-made layout,
+  so the numbers describe this course and these settings, not MPPI in general.</p>
+
+  <footer>Built by Talha. Code, run logs and the scripts that produced every number on this page are in
+  the <a href="https://github.com/talha-0/mppi-drone">repository</a>.</footer>
+</main>
+
+<script>
+// JavaScript port of mppi/controller.py and mppi/scene.py. Same course and settings.
+const P = {"dt": 0.05, "horizon": 40, "sigma": 5.0, "lam": 0.5, "a_max": 10.0, "drag": 0.6, "w_progress": 1.0, "w_hit": 1000.0, "w_near": 4.0, "margin": 0.6, "w_effort": 0.002};
+const SC = {"half_width": 5.0, "gate_y": 58.0, "gate_thickness": 0.4, "gate_half_open": 2.5, "gate_close_time": 14.0, "drone_radius": 0.3};
+const PILLARS = [[-1.2, 9.0, 1.0, 1.6, 3.2, 0.0], [2.6, 13.0, 0.8, 1.2, 2.6, 1.1], [-3.2, 17.0, 0.9, 1.0, 3.8, 2.3], [0.4, 21.0, 1.1, 1.8, 3.0, 0.7], [3.4, 25.0, 0.8, 0.8, 2.4, 3.0], [-2.0, 28.0, 1.0, 1.5, 3.4, 4.1], [1.6, 33.0, 1.2, 1.7, 2.8, 5.0], [-3.5, 36.0, 0.8, 0.9, 3.6, 1.9], [-0.6, 40.0, 0.9, 1.6, 2.5, 0.4], [3.0, 43.0, 1.0, 1.1, 3.1, 2.8], [-2.6, 47.0, 1.1, 1.3, 2.9, 3.6], [0.9, 51.0, 0.9, 1.7, 3.3, 5.5]];
+const DRAW = 140, TMAX = 16.0;
+let K = 1000, moving = false, predict = true, seed = 1;
+
+function rng32(a){return function(){a|=0;a=a+0x6D2B79F5|0;let t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296}}
+let rnd = rng32(seed), spare = null;
+function gauss(){ if(spare!==null){const s=spare;spare=null;return s}
+  let u=0,v=0;while(u===0)u=rnd();v=rnd();const m=Math.sqrt(-2*Math.log(u));spare=m*Math.sin(6.283185307*v);return m*Math.cos(6.283185307*v)}
+function gateHalf(t){return SC.gate_half_open*Math.min(1,Math.max(0,1-t/SC.gate_close_time))}
+function pillarXs(t,out){for(let i=0;i<PILLARS.length;i++){const p=PILLARS[i];let x=p[0];
+  if(moving){x+=p[3]*Math.sin(6.283185307*t/p[4]+p[5]);const lim=SC.half_width-p[2];x=Math.max(-lim,Math.min(lim,x))}out[i]=x}return out}
+function clearance(x,y,t,px){const r=SC.drone_radius;let c=SC.half_width-Math.abs(x)-r;
+  for(let i=0;i<PILLARS.length;i++){const d=Math.hypot(x-px[i],y-PILLARS[i][1])-PILLARS[i][2]-r;if(d<c)c=d}
+  const g=Math.max(Math.abs(y-SC.gate_y)-SC.gate_thickness/2,gateHalf(t)-Math.abs(x))-r;return g<c?g:c}
+
+const H = P.horizon, GOAL = [0, SC.gate_y + 3];
+let plan, pos, vel, t, trail, state, endAt, last = {nHit:0, paths:[], hits:[], planPath:[]};
+const pxNow = new Float64Array(PILLARS.length), pxH = [];
+for(let h=0;h<H;h++) pxH.push(new Float64Array(PILLARS.length));
+
+function reset(){ rnd = rng32(seed++); spare=null; plan = new Float64Array(H*2); for(let h=0;h<H;h++) plan[2*h+1]=2;
+  pos=[0,0]; vel=[0,0]; t=0; trail=[[0,0]]; state="flying"; }
+
+function mppiStep(){
+  for(let h=0;h<H;h++) pillarXs(predict ? t+(h+1)*P.dt : t, pxH[h]);
+  const noise = new Float64Array(K*H*2), cost = new Float64Array(K);
+  const paths=[], hits=[]; let nHit=0, cmin=Infinity;
+  for(let k=0;k<K;k++){
+    let x=pos[0],y=pos[1],vx=vel[0],vy=vel[1],c=0,hit=0;
+    let dist=Math.hypot(x-GOAL[0],y-GOAL[1]);
+    const path = k<DRAW ? [x,y] : null;
+    for(let h=0;h<H;h++){
+      let ax=plan[2*h]+P.sigma*gauss(), ay=plan[2*h+1]+P.sigma*gauss();
+      const n=Math.hypot(ax,ay); if(n>P.a_max){ax*=P.a_max/n;ay*=P.a_max/n}
+      noise[(k*H+h)*2]=ax-plan[2*h]; noise[(k*H+h)*2+1]=ay-plan[2*h+1];
+      if(hit) continue;
+      vx+=(ax-P.drag*vx)*P.dt; vy+=(ay-P.drag*vy)*P.dt; x+=vx*P.dt; y+=vy*P.dt;
+      const cl=clearance(x,y,t+(h+1)*P.dt,pxH[h]);
+      if(path) path.push(x,y);
+      if(cl<0){c+=P.w_hit;hit=1;continue}
+      const nd=Math.hypot(x-GOAL[0],y-GOAL[1]); const m=Math.max(0,P.margin-cl);
+      c+=-P.w_progress*(dist-nd)+P.w_near*m*m+P.w_effort*(ax*ax+ay*ay)*P.dt; dist=nd;
+    }
+    cost[k]=c; if(c<cmin)cmin=c; nHit+=hit; if(path){paths.push(path);hits.push(hit)}
+  }
+  let wsum=0; const w=new Float64Array(K);
+  for(let k=0;k<K;k++){w[k]=Math.exp(-(cost[k]-cmin)/P.lam);wsum+=w[k]}
+  for(let k=0;k<K;k++){const wk=w[k]/wsum; if(wk<1e-12)continue; const o=k*H*2; for(let i=0;i<H*2;i++)plan[i]+=wk*noise[o+i]}
+  for(let h=0;h<H;h++){const n=Math.hypot(plan[2*h],plan[2*h+1]);if(n>P.a_max){plan[2*h]*=P.a_max/n;plan[2*h+1]*=P.a_max/n}}
+  // the plan as a path, for drawing
+  const pp=[pos[0],pos[1]]; {let x=pos[0],y=pos[1],vx=vel[0],vy=vel[1];
+    for(let h=0;h<H;h++){vx+=(plan[2*h]-P.drag*vx)*P.dt;vy+=(plan[2*h+1]-P.drag*vy)*P.dt;x+=vx*P.dt;y+=vy*P.dt;pp.push(x,y)}}
+  last={nHit,paths,hits,planPath:pp};
+  const ax=plan[0], ay=plan[1];
+  plan.copyWithin(0,2); // receding horizon: shift, keep the last step
+  vel[0]+=(ax-P.drag*vel[0])*P.dt; vel[1]+=(ay-P.drag*vel[1])*P.dt; pos[0]+=vel[0]*P.dt; pos[1]+=vel[1]*P.dt; t+=P.dt;
+  trail.push([pos[0],pos[1]]);
+  if(clearance(pos[0],pos[1],t,pillarXs(t,pxNow))<0) state="crashed";
+  else if(pos[1]>SC.gate_y+SC.gate_thickness/2+SC.drone_radius) state="through";
+  else if(t>=TMAX) state="shut out";
+  if(state!=="flying") endAt=performance.now();
+}
+
+const cv=document.getElementById("cv"), g=cv.getContext("2d"), S=cv.width/12.4, DY=cv.height*0.66;
+const X=x=>cv.width/2+x*S, Y=y=>DY-(y-pos[1])*S;
+function line(pts,col,w){g.beginPath();g.moveTo(X(pts[0]),Y(pts[1]));for(let i=2;i<pts.length;i+=2)g.lineTo(X(pts[i]),Y(pts[i+1]));g.strokeStyle=col;g.lineWidth=w;g.stroke()}
+function draw(){
+  g.fillStyle="#f4efe6";g.fillRect(0,0,cv.width,cv.height);
+  g.fillStyle="#fbf8f2";g.fillRect(X(-SC.half_width),0,2*SC.half_width*S,cv.height);
+  g.strokeStyle="#e6dfd3";g.lineWidth=2;
+  for(let gy=Math.floor(pos[1]/2)*2-8;gy<pos[1]+16;gy+=2){g.beginPath();g.moveTo(X(-SC.half_width),Y(gy));g.lineTo(X(SC.half_width),Y(gy));g.stroke()}
+  g.strokeStyle="#18222a";g.lineWidth=7;for(const s of[-1,1]){g.beginPath();g.moveTo(X(s*SC.half_width),0);g.lineTo(X(s*SC.half_width),cv.height);g.stroke()}
+  const half=gateHalf(t), gy=Y(SC.gate_y+SC.gate_thickness/2)-6, gh=SC.gate_thickness*S+12;
+  g.fillStyle="#d69e14";g.fillRect(X(-SC.half_width),gy,(SC.half_width-half)*S,gh);g.fillRect(X(half),gy,(SC.half_width-half)*S,gh);
+  pillarXs(t,pxNow);
+  for(let i=0;i<PILLARS.length;i++){g.beginPath();g.arc(X(pxNow[i]),Y(PILLARS[i][1]),PILLARS[i][2]*S,0,7);g.fillStyle="#28363e";g.fill()}
+  const few=K<=50;
+  for(const pass of[1,0]) for(let k=0;k<last.paths.length;k++){ if(last.hits[k]!==pass)continue;
+    line(last.paths[k], pass?(few?"rgba(226,84,44,.8)":"rgba(226,84,44,.3)"):(few?"rgba(10,140,132,.8)":"rgba(10,140,132,.3)"), few?3.5:1.6)}
+  if(last.planPath.length){line(last.planPath,"#f4efe6",11);line(last.planPath,"#18222a",5)}
+  if(trail.length>1){g.beginPath();g.moveTo(X(trail[0][0]),Y(trail[0][1]));for(const p of trail)g.lineTo(X(p[0]),Y(p[1]));g.strokeStyle="rgba(24,34,42,.55)";g.lineWidth=4;g.stroke()}
+  const cx=X(pos[0]),cy=Y(pos[1]);g.strokeStyle="#18222a";g.lineWidth=5;
+  for(const[dx,dy]of[[-1,-1],[1,-1],[-1,1],[1,1]]){g.beginPath();g.moveTo(cx,cy);g.lineTo(cx+dx*19,cy+dy*19);g.stroke();
+    g.beginPath();g.arc(cx+dx*19,cy+dy*19,10,0,7);g.fillStyle="#f4efe6";g.fill();g.lineWidth=3;g.stroke();g.lineWidth=5}
+  g.beginPath();g.arc(cx,cy,9,0,7);g.fillStyle="#18222a";g.fill();
+  const left=Math.max(0,SC.gate_close_time-t);
+  let s='<b class="h">'+last.nHit+'</b> of '+K+' rollouts hit something, <b class="c">'+(K-last.nHit)+'</b> stay clear<br>gate shuts in <b class="g">'+left.toFixed(1)+' s</b>';
+  if(state!=="flying") s+=' &nbsp; <b>'+(state==="through"?"through the gate at "+t.toFixed(1)+" s":state)+'</b>';
+  document.getElementById("stat").innerHTML=s;
+}
+let acc=0, prev=performance.now();
+function frame(now){ acc+=Math.min(0.1,(now-prev)/1000); prev=now;
+  if(state==="flying"){ let n=0; while(acc>=P.dt&&state==="flying"&&n<2){mppiStep();acc-=P.dt;n++} if(n===2)acc=0 }
+  else if(now-endAt>2500){reset();acc=0}
+  draw(); requestAnimationFrame(frame) }
+document.querySelectorAll("button[data-k]").forEach(b=>b.onclick=()=>{K=+b.dataset.k;
+  document.querySelectorAll("button[data-k]").forEach(o=>o.classList.toggle("on",o===b));reset()});
+document.getElementById("moving").onchange=e=>{moving=e.target.checked;reset()};
+document.getElementById("predict").onchange=e=>{predict=e.target.checked;reset()};
+reset(); requestAnimationFrame(frame);
+</script>
+</body>
+</html>
